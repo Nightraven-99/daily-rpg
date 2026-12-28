@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Quest Planner</title>
+<meta name="claude:search" content="A personal RPG-style task planner. Set a name and profile picture, add one-time or repeating tasks with emoji or uploaded icons, complete them to earn gold and XP, level up, and spend gold in a reward shop. Includes backup export and import.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@800&family=Alegreya+Sans:wght@400;700&display=swap">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#d5d7db;--card:#f3f4f6;--ink:#1d1e22;--dim:#484b53;--line:#b4b7be;--main:#a81c26;--on:#fff;--gold:#684500;--bar:#a81c26;color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#27282c;--card:#35373d;--ink:#f0f0f2;--dim:#bfc1c8;--line:#50535b;--main:#ff7a7a;--on:#1d1e22;--gold:#ffc94d;--bar:#ff7a7a;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#27282c;--card:#35373d;--ink:#f0f0f2;--dim:#bfc1c8;--line:#50535b;--main:#ff7a7a;--on:#1d1e22;--gold:#ffc94d;--bar:#ff7a7a;color-scheme:dark}
+*{box-sizing:inherit}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.4 "Alegreya Sans",system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px 16px 90px}
+h1,h2{font-family:Alegreya,Georgia,serif;margin:0}h2{font-size:22px;margin:18px 0 8px}
+header{display:flex;gap:14px;align-items:center}
+.me{position:relative;flex:none}#avatar{width:80px;height:80px;padding:0;border-radius:50%;overflow:hidden;font-size:40px;display:grid;place-items:center}#avatar img{width:100%;height:100%;object-fit:cover}
+.crest{position:absolute;right:-6px;bottom:-6px;width:34px;height:38px;background:var(--main);color:var(--on);display:grid;place-items:center;font:800 17px Alegreya,Georgia,serif;clip-path:polygon(0 0,100% 0,100% 65%,50% 100%,0 65%);padding-bottom:4px;pointer-events:none}
+header{background:#8f1620;color:#fff;padding:14px;border-radius:14px}header .dim{color:#fff}header .gold{color:#ffe08a}header .track{background:#0006}header .track i{background:#fff}header .crest{background:#fff;color:#8f1620}header :focus-visible{outline-color:#fff}
+.ico{font-size:28px;width:36px;text-align:center}.ico img,.icons img{width:32px;height:32px;vertical-align:middle}.icons button{font-size:24px;min-width:46px;padding:4px}
+.grow{flex:1;min-width:0;overflow-wrap:anywhere}
+.track{height:12px;background:var(--line);border-radius:6px;overflow:hidden;margin:4px 0}
+.track i{display:block;height:100%;background:var(--bar);transition:width .4s}
+.gold{color:var(--gold);font-weight:700}.dim{color:var(--dim);font-size:15px}
+nav{display:flex;gap:4px;margin-top:16px;border-bottom:2px solid var(--line)}
+nav button{flex:1;border:0;background:none;border-radius:0;padding:10px 2px}
+nav button[aria-current]{color:var(--main);box-shadow:0 3px var(--main);font-weight:700}
+button,input,select,textarea{font:inherit;color:inherit}
+button{min-height:44px;padding:8px 14px;border:1px solid var(--line);background:var(--card);border-radius:8px;cursor:pointer}
+button.primary{background:var(--main);color:var(--on);border-color:var(--main);font-weight:700}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--bar);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--card);padding:12px;border-bottom:1px solid var(--line)}
+.done b{text-decoration:line-through;color:var(--dim)}
+label{display:block;margin:10px 0 0;font-weight:700}
+input,select,textarea{width:100%;min-height:44px;padding:8px;background:var(--card);border:1px solid var(--line);border-radius:8px;font-weight:400}
+.two{display:flex;gap:10px}.two label{flex:1;min-width:0}
+.days{display:flex;flex-wrap:wrap;gap:4px}.days button[aria-pressed="true"]{background:var(--main);color:var(--on)}
+dialog{width:min(460px,94vw);max-height:90%;border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);padding:16px}
+dialog::backdrop{background:#0007}
+#toast{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));margin:auto;max-width:600px;background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:10px;display:flex;gap:10px;align-items:center;justify-content:space-between}
+#toast[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<header><div class="me"><button id="avatar" data-act="profile" data-id="" aria-label="Edit profile"></button><div class="crest" id="lvl" aria-label="Level">1</div></div>
+<div class="grow"><h1 id="who">Quest Planner</h1><div class="track"><i id="xpbar"></i></div><div class="dim" id="xptext"></div><div class="gold" id="gold"></div></div></header>
+<nav id="nav"></nav>
+<div id="view"></div>
+</main>
+<dialog id="dlg"></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const DAYS=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const PRESETS={Easy:[5,10],Medium:[10,20],Hard:[25,50]};
+const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const today=()=>iso(new Date());
+
+/* STORAGE: the only part that changes when sync is added */
+const KEY='quest-planner-v1';
+const blank=()=>({version:1,profile:{name:'',pic:''},packs:[],tasks:[],log:[],rewards:[],purchases:[]});
+const ICONS=['⭐','📖','📚','🪙','💰','💧','🏃','💪','🧘','😴','🍎','🍳','🧹','🧺','🛒','✏️','💻','💼','💊','🦷','🚿','🐾','🌱','🎵','🎨','🎮','📞','✉️','🚗','🏠'];
+function fix(d){const p=d.profile||{};d.profile={name:String(p.name||''),pic:String(p.pic||'').startsWith('data:image/')?p.pic:''};
+ d.packs=(Array.isArray(d.packs)?d.packs:[]).filter(k=>k&&Array.isArray(k.icons)).map(k=>({id:String(k.id),name:String(k.name),icons:k.icons.filter(i=>i&&String(i.src).startsWith('data:image/')).map(i=>({id:String(i.id),src:i.src}))}));return d}
+const custom=()=>data.packs.flatMap(k=>k.icons);
+function iconHTML(v){
+ if(!String(v).startsWith('img:'))return esc(v||'⭐');
+ const i=custom().find(i=>'img:'+i.id===v);return i?`<img src="${esc(i.src)}" alt="">`:'⭐';
+}
+async function addPack(files){
+ const read=f=>new Promise(done=>{const r=new FileReader();r.onerror=()=>done(null);
+  r.onload=()=>{const img=new Image();img.onerror=()=>done(null);
+   img.onload=()=>{const c=document.createElement('canvas');c.width=c.height=64;
+    const w=img.width||64,h=img.height||64,s=64/Math.max(w,h);
+    c.getContext('2d').drawImage(img,(64-w*s)/2,(64-h*s)/2,w*s,h*s);done({id:uid(),src:c.toDataURL('image/png')})};
+   img.src=r.result};
+  r.readAsDataURL(f)});
+ const name=$('pkname').value.trim()||'My icons';
+ const icons=(await Promise.all([...files].slice(0,100).map(read))).filter(Boolean);
+ if(!icons.length)return toast('No pictures could be opened. Try PNG or JPG files.');
+ data.packs.push({id:uid(),name,icons});
+ if(!Store.save(data)){data.packs.pop();storageOk=true;render();return toast('Not enough space. Try fewer icons or delete a pack.')}
+ render();schedule();toast('Added '+icons.length+' icons.');
+}
+let storageOk=true;
+const Store={
+ load(){try{const d=JSON.parse(localStorage.getItem(KEY));return valid(d)?fix(d):blank()}catch(e){storageOk=false;return blank()}},
+ save(d){try{localStorage.setItem(KEY,JSON.stringify(d));return true}catch(e){storageOk=false;return false}}
+};
+function valid(d){return !!d&&['tasks','log','rewards','purchases'].every(k=>Array.isArray(d[k]))}
+let data=Store.load();
+
+/* RULES: every change goes through these, so Claude can use them later */
+const sum=(a,k)=>a.reduce((n,x)=>n+(+x[k]||0),0);
+const goldNow=()=>sum(data.log,'gold')-sum(data.purchases,'price');
+function level(){let l=1,x=sum(data.log,'xp');while(x>=l*100){x-=l*100;l++}return{l,x,need:l*100}}
+function dueOn(t,day){
+ if(t.freq==='once')return true&&t.date<=day;
+ if(day<t.date)return false;
+ const d=new Date(day+'T12:00'),s=new Date(t.date+'T12:00');
+ if(t.freq==='daily')return true;
+ if(t.freq==='weekdays')return t.days.includes(d.getDay());
+ if(t.freq==='weekly')return d.getDay()===s.getDay();
+ const last=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();
+ return d.getDate()===Math.min(s.getDate(),last);
+}
+const entry=(t,day)=>data.log.find(e=>e.taskId===t.id&&(t.freq==='once'||e.date===day));
+function commit(){Store.save(data);render();schedule()}
+function complete(id){
+ const t=data.tasks.find(t=>t.id===id);if(!t||entry(t,today()))return;
+ const before=level().l,e={id:id+':'+today(),taskId:id,date:today(),gold:t.gold,xp:t.xp};
+ data.log.push(e);commit();
+ const l=level().l;
+ toast((l>before?'Level up! You are now level '+l+'. ':'')+'+'+t.gold+' gold, +'+t.xp+' XP',()=>undo(e.id));
+}
+function undo(eid){
+ const e=data.log.find(e=>e.id===eid);if(!e)return;
+ if(goldNow()<e.gold)return toast('That gold is already spent, so this cannot be undone.');
+ data.log=data.log.filter(x=>x!==e);commit();
+}
+
+/* SCREENS */
+let tab='Today',armed='';
+const btn=(act,id,text,cls='')=>`<button class="${cls}" data-act="${act}" data-id="${id}">${text}</button>`;
+function when(t){
+ return {once:'Once, due '+t.date,daily:'Daily',weekdays:t.days.map(n=>DAYS[n]).join(', '),weekly:'Weekly on '+DAYS[new Date(t.date+'T12:00').getDay()],monthly:'Monthly on day '+(+t.date.slice(8))}[t.freq];
+}
+function taskRow(t,list){
+ const e=entry(t,today()),done=!!e;
+ const late=list&&t.freq==='once'&&!done&&t.date<today();
+ return `<div class="row ${done?'done':''}"><span class="ico" aria-hidden="true">${iconHTML(t.icon)}</span><div class="grow"><b>${esc(t.name)}</b>${t.desc?`<div>${esc(t.desc)}</div>`:''}
+ <div class="dim">${when(t)}${late?', overdue':''}, <span class="gold">${t.gold} gold</span>, ${t.xp} XP</div></div>
+ ${list?(done?btn('undo',e.id,'Undo'):btn('done',t.id,'Complete','primary'))
+ :(done&&t.freq==='once'?btn('undo',e.id,'Undo'):'')+btn('edit',t.id,'Edit')+btn('del',t.id,armed===t.id?'Tap again to delete':'Delete')}</div>`;
+}
+function render(){
+ const v=level(),g=goldNow();
+ $('lvl').textContent=v.l;
+ $('who').textContent=data.profile.name||'Quest Planner';
+ const av=$('avatar');av.textContent=data.profile.pic?'':'🙂';
+ if(data.profile.pic){const i=new Image();i.src=data.profile.pic;i.alt='';av.append(i)}$('xpbar').style.width=v.x/v.need*100+'%';
+ $('xptext').textContent=`Level ${v.l}: ${v.x} of ${v.need} XP`;$('gold').textContent=g+' gold';
+ $('nav').innerHTML=['Today','All tasks','Shop','Icons','Backup','Sync'].map(n=>`<button data-act="tab" data-id="${n}" ${n===tab?'aria-current="page"':''}>${n}</button>`).join('');
+ let h=storageOk?'':'<p>This browser is not saving data. Try another browser or turn off private mode.</p>';
+ const add='<p>'+btn('edit','','Add task','primary')+'</p>';
+ if(tab==='Today'){
+  const day=today();
+  const list=data.tasks.filter(t=>{const e=entry(t,day);return t.freq==='once'&&e?e.date===day:dueOn(t,day)}).sort((a,b)=>!!entry(a,day)-!!entry(b,day));
+  h+=add+(list.map(t=>taskRow(t,true)).join('')||'<p>Nothing due today. Add a task to start earning gold.</p>');
+ }else if(tab==='All tasks'){
+  h+=add+(data.tasks.map(t=>taskRow(t,false)).join('')||'<p>No tasks yet.</p>');
+ }else if(tab==='Shop'){
+  h+='<h2>Reward shop</h2>'+(data.rewards.map(r=>`<div class="row"><div class="grow"><b>${esc(r.name)}</b><div class="gold">${r.price} gold</div></div>
+  <button class="primary" data-act="buy" data-id="${r.id}" ${g<r.price?'disabled':''}>Buy</button>${btn('delr',r.id,armed===r.id?'Tap again to delete':'Delete')}</div>`).join('')||'<p>Create your first reward below, such as a movie night.</p>')
+  +'<label>Reward name<input id="rname"></label><label>Gold price<input id="rprice" type="number" min="1" inputmode="numeric"></label><p>'+btn('addr','','Add reward','primary')+'</p>';
+  if(data.purchases.length)h+='<h2>Bought</h2>'+data.purchases.slice(-5).reverse().map(p=>`<div class="dim">${p.date}: ${esc(p.name)} (${p.price} gold)</div>`).join('');
+ }else if(tab==='Sync'){
+  h+=syncScreen();
+ }else if(tab==='Icons'){
+  h+='<h2>Add an icon pack</h2><label>Pack name<input id="pkname"></label><label>Choose pictures (you can select many)<input type="file" id="ipick" accept="image/*" multiple></label>'
+  +data.packs.map(k=>`<h2>${esc(k.name)}</h2><div class="icons">${k.icons.map(i=>`<img src="${esc(i.src)}" alt="">`).join(' ')}</div><p>${btn('delp',esc(k.id),armed===k.id?'Tap again to delete':'Delete pack')}</p>`).join('');
+ }else{
+  h+='<h2>Save a backup</h2><p>This keeps a copy of your profile, tasks, icon packs, gold, XP and rewards.</p>'+btn('export','','Export backup','primary')
+  +'<h2>Restore a backup</h2><p>This replaces everything on this device, and on your other devices if you are signed in.</p><input type="file" id="file" accept=".json,application/json">';
+ }
+ $('view').innerHTML=h;
+}
+
+function openForm(t){
+ const n=t||{name:'',desc:'',freq:'once',date:today(),days:[],gold:10,xp:20};
+ const all=[...ICONS,...custom().map(i=>'img:'+i.id)],cur=all.includes(n.icon)?n.icon:'⭐';
+ $('dlg').innerHTML=`<h2>${t?'Edit task':'New task'}</h2>
+ <label>Name<input id="fname" value="${esc(n.name)}"></label>
+ <label>Icon</label><div class="days icons" id="ficons">${all.map(i=>`<button type="button" data-ico="${esc(i)}" aria-pressed="${i===cur}">${iconHTML(i)}</button>`).join('')}</div>
+ <label>Description<textarea id="fdesc">${esc(n.desc)}</textarea></label>
+ <label>Frequency<select id="ffreq">${[['once','Once'],['daily','Daily'],['weekdays','Certain weekdays'],['weekly','Weekly'],['monthly','Monthly']].map(([v,l])=>`<option value="${v}" ${v===n.freq?'selected':''}>${l}</option>`).join('')}</select></label>
+ <div class="days" id="fdays">${DAYS.map((d,i)=>`<button type="button" data-day="${i}" aria-pressed="${n.days.includes(i)}">${d}</button>`).join('')}</div>
+ <label><span id="fdl"></span><input id="fdate" type="date" value="${n.date}"></label>
+ <label>Reward preset</label><div class="days">${Object.keys(PRESETS).map(p=>`<button type="button" data-pre="${p}">${p}</button>`).join('')}</div>
+ <div class="two"><label>Gold<input id="fgold" type="number" min="0" value="${n.gold}"></label><label>XP<input id="fxp" type="number" min="0" value="${n.xp}"></label></div>
+ <p id="ferr" role="alert"></p><button id="fsave" class="primary">Save task</button> <button id="fcancel">Cancel</button>`;
+ const sync=()=>{const f=$('ffreq').value;$('fdays').hidden=f!=='weekdays';$('fdays').style.display=f==='weekdays'?'':'none';$('fdl').textContent=f==='once'?'Due date':'Start date'};
+ sync();$('ffreq').onchange=sync;
+ $('dlg').onclick=ev=>{const b=ev.target.closest('button');if(!b)return;
+  if(b.dataset.day)b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true');
+  if(b.dataset.ico)$('ficons').querySelectorAll('button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  if(b.dataset.pre){[$('fgold').value,$('fxp').value]=PRESETS[b.dataset.pre]}
+  if(b.id==='fcancel')$('dlg').close();
+  if(b.id==='fsave'){
+   const num=id=>Math.max(0,Math.round(+$(id).value||0));
+   const o={id:t?t.id:uid(),name:$('fname').value.trim(),icon:$('ficons').querySelector('[aria-pressed="true"]').dataset.ico,desc:$('fdesc').value.trim(),freq:$('ffreq').value,date:$('fdate').value||today(),
+    days:[...$('fdays').querySelectorAll('[aria-pressed="true"]')].map(x=>+x.dataset.day),gold:num('fgold'),xp:num('fxp'),updated:Date.now()};
+   if(!o.name)return $('ferr').textContent='Give the task a name.';
+   if(o.freq==='weekdays'&&!o.days.length)return $('ferr').textContent='Pick at least one weekday.';
+   if(t)data.tasks[data.tasks.findIndex(x=>x.id===t.id)]=o;else data.tasks.push(o);
+   $('dlg').close();commit();
+  }};
+ $('dlg').showModal();
+}
+
+function openProfile(){
+ let pic=data.profile.pic;
+ $('dlg').innerHTML=`<h2>Your profile</h2><label>Your name<input id="pname" maxlength="30" value="${esc(data.profile.name)}"></label>
+ <label>Picture<input id="pfile" type="file" accept="image/*"></label><p id="pmsg" role="status">${pic?'You have a picture saved.':''}</p>
+ <button id="psave" class="primary">Save profile</button> <button id="premove">Remove picture</button> <button id="pcancel">Cancel</button>`;
+ $('pfile').onchange=()=>{
+  const f=$('pfile').files[0];if(!f)return;
+  const fail=()=>{$('pmsg').textContent='That picture could not be opened. Try a JPG or PNG.'};
+  const r=new FileReader();r.onerror=fail;
+  r.onload=()=>{const img=new Image();img.onerror=fail;
+   img.onload=()=>{const s=Math.min(img.width,img.height),c=document.createElement('canvas');c.width=c.height=200;
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,200,200);
+    x.drawImage(img,(img.width-s)/2,(img.height-s)/2,s,s,0,0,200,200);
+    pic=c.toDataURL('image/jpeg',.8);$('pmsg').textContent='Picture ready. Press Save profile.'};
+   img.src=r.result};
+  r.readAsDataURL(f);
+ };
+ $('dlg').onclick=ev=>{const id=ev.target.id;
+  if(id==='premove'){pic='';$('pfile').value='';$('pmsg').textContent='Picture removed. Press Save profile.'}
+  if(id==='pcancel')$('dlg').close();
+  if(id==='psave'){data.profile={name:$('pname').value.trim(),pic};$('dlg').close();commit()}
+ };
+ $('dlg').showModal();
+}
+
+let timer;
+function toast(msg,un){
+ const el=$('toast');el.innerHTML=`<span>${esc(msg)}</span>`;
+ if(un){const b=document.createElement('button');b.textContent='Undo';b.onclick=()=>{el.hidden=true;un()};el.append(b)}
+ el.hidden=false;clearTimeout(timer);timer=setTimeout(()=>el.hidden=true,5000);
+}
+
+let downloads=null;
+if(window.claude&&window.claude.use)window.claude.use('downloads').then(d=>downloads=d);
+document.querySelector('main').onclick=async ev=>{
+ const b=ev.target.closest('[data-act]');if(!b)return;
+ const {act,id}=b.dataset;
+ if(act==='del'||act==='delr'||act==='delp'){
+  if(armed!==id){armed=id;return render()}
+  const k={del:'tasks',delr:'rewards',delp:'packs'}[act];data[k]=data[k].filter(x=>x.id!==id);armed='';return commit();
+ }
+ armed='';
+ if(act==='tab'){tab=id;render()}
+ if(act==='profile')openProfile();
+ syncAction(act);
+ if(act==='done')complete(id);
+ if(act==='undo')undo(id);
+ if(act==='edit')openForm(data.tasks.find(t=>t.id===id));
+ if(act==='addr'){
+  const name=$('rname').value.trim(),price=Math.round(+$('rprice').value);
+  if(!name||!(price>0))return toast('Enter a name and a price above 0.');
+  data.rewards.push({id:uid(),name,price});commit();
+ }
+ if(act==='buy'){
+  const r=data.rewards.find(r=>r.id===id);if(!r||goldNow()<r.price)return;
+  const p={id:uid(),name:r.name,price:r.price,date:today()};data.purchases.push(p);commit();
+  toast('Enjoy: '+r.name,()=>{data.purchases=data.purchases.filter(x=>x!==p);commit()});
+ }
+ if(act==='export'){
+  const file={filename:'quest-backup-'+today()+'.json',data:JSON.stringify(data,null,1)};
+  try{
+   if(downloads)await downloads.save(file);
+   else{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([file.data],{type:'application/json'}));a.download=file.filename;a.click()}
+  }catch(e){toast('The backup was not saved. Try again.')}
+ }
+};
+$('view').onchange=async ev=>{
+ if(ev.target.id==='ipick')return addPack(ev.target.files);
+ if(ev.target.id!=='file'||!ev.target.files[0])return;
+ try{
+  const d=JSON.parse(await ev.target.files[0].text());
+  if(!valid(d))throw 0;
+  const old=data;data=fix(d);commit();toast('Backup restored.',()=>{data=old;commit()});
+ }catch(e){toast('That file is not a Quest Planner backup.')}
+};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
+/* SYNC: one database row per task, completion, reward, purchase, icon pack and profile */
+const SKEY='quest-planner-sync',KINDS=['tasks','log','rewards','purchases','packs'];
+let cfg={};try{cfg=JSON.parse(localStorage.getItem(SKEY))||{}}catch(e){}
+cfg.url=cfg.url||'https://pgmwqslrbtsgxpsuggeh.supabase.co';cfg.key=cfg.key||'sb_publishable_MGmLeQTCquiuBJiQHBcCzw_cokvM-St';
+cfg.shadow=cfg.shadow||{};
+const saveCfg=()=>{try{localStorage.setItem(SKEY,JSON.stringify(cfg))}catch(e){}};
+let sb=null,user=null,busy=false,again=false,syncTimer,syncMsg='Not synced yet.';
+const hash=s=>{let h=5381;for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))>>>0;return h+':'+s.length};
+function items(d){
+ const m={};if(d.profile.name||d.profile.pic)m['profile|me']=d.profile;
+ KINDS.forEach(k=>d[k].forEach(x=>m[k+'|'+x.id]=x));return m;
+}
+const hashes=d=>Object.fromEntries(Object.entries(items(d)).map(([k,v])=>[k,hash(JSON.stringify(v))]));
+const same=(a,b)=>Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k]===b[k]);
+function schedule(){clearTimeout(syncTimer);syncTimer=setTimeout(sync,800)}
+function say(m){syncMsg=m;const el=$('syncmsg');if(el)el.textContent=m}
+async function sync(){
+ if(!user)return;
+ if(busy){again=true;return}
+ busy=true;say('Syncing...');
+ try{
+  const now=items(data),snap=hashes(data),rows=[];
+  for(const key of new Set([...Object.keys(snap),...Object.keys(cfg.shadow)])){
+   if(snap[key]===cfg.shadow[key])continue;
+   const cut=key.indexOf('|');
+   rows.push({user_id:user.id,kind:key.slice(0,cut),id:key.slice(cut+1),data:now[key]||{},deleted:!now[key],updated_at:new Date().toISOString()});
+  }
+  for(let i=0;i<rows.length;i+=100){
+   const {error}=await sb.from('items').upsert(rows.slice(i,i+100),{onConflict:'user_id,kind,id'});
+   if(error)throw error;
+  }
+  cfg.shadow=snap;saveCfg();
+  const all=[];
+  for(let from=0;;from+=500){
+   const {data:page,error}=await sb.from('items').select('kind,id,data,deleted').order('kind').order('id').range(from,from+499);
+   if(error)throw error;
+   all.push(...page);if(page.length<500)break;
+  }
+  if(!same(hashes(data),snap))again=true;
+  else{
+   const d=blank();
+   all.filter(r=>!r.deleted).forEach(r=>{if(r.kind==='profile')d.profile=r.data;else d[r.kind].push(r.data)});
+   KINDS.forEach(k=>d[k].sort((a,b)=>a.id<b.id?-1:1));
+   const next=fix(d),h=hashes(next),changed=!same(h,snap);
+   data=next;cfg.shadow=h;saveCfg();Store.save(data);
+   if(changed)render();
+  }
+  say('Last synced at '+new Date().toLocaleTimeString()+'.');
+ }catch(e){say('Not synced: '+e.message)}
+ busy=false;
+ if(again){again=false;schedule()}
+}
+function connect(){
+ sb=null;
+ if(!cfg.url||!cfg.key||!window.supabase)return;
+ try{sb=window.supabase.createClient(cfg.url,cfg.key)}catch(e){return}
+ sb.auth.onAuthStateChange((event,session)=>{
+  const u=session?session.user:null,changed=(u&&u.id)!==(user&&user.id);
+  user=u;if(!changed)return;
+  if(u&&cfg.owner!==u.id){cfg.owner=u.id;cfg.shadow={};saveCfg()}
+  render();if(u)setTimeout(sync,0);
+ });
+}
+function syncScreen(){
+ if(!window.supabase)return '<h2>Sync</h2><p>The sync tool did not load. Check your internet connection and reload.</p>';
+ if(!sb)return '<h2>Connect to Supabase</h2><label>Project URL<input id="surl" autocapitalize="none"></label><label>Publishable key<input id="skey" autocapitalize="none"></label><p>'+btn('conn','','Save connection','primary')+'</p>';
+ if(!user)return '<h2>Sign in</h2><label>Email<input id="semail" type="email" autocomplete="username"></label><label>Password<input id="spass" type="password" autocomplete="current-password"></label><p>'+btn('signin','','Sign in','primary')+' '+btn('unconn','','Change connection')+'</p>';
+ return `<h2>Sync is on</h2><p>Signed in as ${esc(user.email)}</p><p id="syncmsg" role="status">${esc(syncMsg)}</p>${btn('syncnow','','Sync now','primary')} ${btn('signout','','Sign out')}`;
+}
+async function syncAction(act){
+ if(act==='conn'){
+  const url=$('surl').value.trim().replace(/\/(rest\/v1)?\/?$/,''),key=$('skey').value.trim();
+  if(!url.startsWith('https://')||!key)return toast('Enter the Project URL and the publishable key.');
+  if(key.startsWith('sb_secret_'))return toast('That is a secret key. Use the publishable key.');
+  cfg.url=url;cfg.key=key;saveCfg();connect();render();
+  if(!sb)toast('That connection did not work. Check the URL.');
+ }
+ if(act==='unconn'){cfg.url=cfg.key='';saveCfg();sb=null;render()}
+ if(act==='signin'){
+  const {error}=await sb.auth.signInWithPassword({email:$('semail').value.trim(),password:$('spass').value});
+  if(error)toast('Sign in failed: '+error.message);
+ }
+ if(act==='signout')await sb.auth.signOut({scope:'local'});
+ if(act==='syncnow')sync();
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
+window.addEventListener('online',sync);
+setInterval(()=>{if(!document.hidden)sync()},60000);
+connect();
+render();
+</script>
+</body>
+</html>
