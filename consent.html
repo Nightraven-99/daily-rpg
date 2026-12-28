@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Allow Claude?</title>
+<style>
+:root{--bg:#e9e9ec;--card:#fff;--ink:#22232a;--dim:#5f616b;--red:#a8202c;--line:#c6c7cd;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#1d1e23;--card:#2a2b31;--ink:#eeeef1;--dim:#b0b2bb;--red:#c43340;--line:#4a4c55;color-scheme:dark}}
+body{margin:0;padding:24px 16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:420px;margin:auto;background:var(--card);border-top:6px solid var(--red);border-radius:8px;padding:20px}
+h1{font-size:1.4rem;margin:0 0 12px}
+label{display:block;margin:12px 0}
+input{box-sizing:border-box;width:100%;padding:10px;font:inherit;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+button{font:inherit;padding:10px 18px;margin:8px 8px 0 0;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+button.primary{background:var(--red);border-color:var(--red);color:#fff}
+.dim{color:var(--dim);overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<h1 id="title">Allow access to your planner?</h1>
+<div id="view">Loading…</div>
+<p id="msg" role="alert"></p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js"></script>
+<script>
+// Only the public (publishable) key is here. It is safe in a public repo.
+const sb=supabase.createClient('https://pgmwqslrbtsgxpsuggeh.supabase.co','sb_publishable_MGmLeQTCquiuBJiQHBcCzw_cokvM-St');
+const ALLOWED=['claude.ai','claude.com'];
+const $=id=>document.getElementById(id);
+const authId=new URLSearchParams(location.search).get('authorization_id');
+
+function el(tag,text,props={}){const e=document.createElement(tag);e.textContent=text;return Object.assign(e,props)}
+function show(...nodes){$('view').replaceChildren(...nodes)}
+const hostOk=url=>{try{const u=new URL(url);return u.protocol==='https:'&&ALLOWED.includes(u.hostname)}catch(e){return false}};
+
+function signIn(){
+  const email=el('input','',{type:'email',autocomplete:'username'});
+  const pass=el('input','',{type:'password',autocomplete:'current-password'});
+  const l1=el('label','Email'),l2=el('label','Password');l1.append(email);l2.append(pass);
+  const b=el('button','Sign in',{className:'primary'});
+  b.onclick=async()=>{
+    $('msg').textContent='';
+    const {error}=await sb.auth.signInWithPassword({email:email.value.trim(),password:pass.value});
+    if(error)$('msg').textContent='Sign in failed: '+error.message;else start();
+  };
+  show(el('p','Sign in with your planner email and password.'),l1,l2,b);
+}
+
+async function decide(yes){
+  $('msg').textContent='';
+  const call=yes?'approveAuthorization':'denyAuthorization';
+  const {data,error}=await sb.auth.oauth[call](authId,{skipBrowserRedirect:true});
+  if(error)return $('msg').textContent=error.message;
+  location.href=data.redirect_url||data.redirect_to;
+}
+
+async function start(){
+  if(!authId)return show(el('p','This page works only when Claude sends you here. Nothing to do now.'));
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session)return signIn();
+  const {data,error}=await sb.auth.oauth.getAuthorizationDetails(authId);
+  if(error){show(el('p','This request could not be loaded. Start again from Claude.'));return $('msg').textContent=error.message}
+  // Already approved earlier: go straight back
+  if(!data.authorization_id){
+    if(hostOk(data.redirect_url))return location.href=data.redirect_url;
+    return show(el('p','Blocked: this request does not come from Claude.'));
+  }
+  if(!hostOk(data.redirect_uri))
+    return show(el('p','Blocked: this request does not come from Claude. Close this page.'),el('p',data.redirect_uri,{className:'dim'}));
+  const yes=el('button','Allow',{className:'primary'}),no=el('button','Deny');
+  yes.onclick=()=>decide(true);no.onclick=()=>decide(false);
+  show(el('p',(data.client.name||'An app')+' wants to view and change your tasks, gold, XP and rewards.'),
+    el('p','Signed in as '+session.user.email,{className:'dim'}),
+    el('p','Returns to '+new URL(data.redirect_uri).hostname,{className:'dim'}),yes,no);
+}
+start();
+</script>
+</body>
+</html>
