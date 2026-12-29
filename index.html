@@ -149,7 +149,7 @@ function undo(eid){
 
 /* SHOP: missing settings mean "off", so older rewards keep working unchanged */
 function periodStart(reset){const d=new Date();d.setHours(0,0,0,0);if(reset==='weekly')d.setDate(d.getDate()-(d.getDay()+6)%7);return iso(d)}
-const boughtOf=r=>data.purchases.filter(p=>p.rewardId===r.id);
+const boughtOf=r=>data.purchases.filter(p=>p.rewardId===r.id&&!p.returned);
 const priceOf=r=>r.price+(r.inc||0)*(r.inc?boughtOf(r).filter(p=>p.date>=periodStart(r.reset)).length:0);
 const coolUntil=r=>r.cool?Math.max(0,...boughtOf(r).map(p=>(p.at||0)+r.cool*60000)):0;
 function timeLeft(ms){const s=Math.ceil(ms/1000),d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+'d '+h+'h':h?h+'h '+m+'m':m?m+'m '+s%60+'s':s+'s'}
@@ -187,6 +187,29 @@ function openReward(r){
 // Ticks the countdowns; redraws the shop when one finishes
 setInterval(()=>{let done=false;document.querySelectorAll('[data-until]').forEach(el=>{const ms=el.dataset.until-Date.now();if(ms>0)el.textContent=timeLeft(ms);else done=true});if(done)render()},1000);
 
+// Only purchases marked inv wait in the inventory; older ones count as already used.
+// A returned purchase gets price 0 (amount kept in paid), so every gold total stays right.
+let shopView='Shop';
+const held=()=>data.purchases.filter(p=>p.inv&&!p.used&&!p.returned).sort((a,b)=>b.at-a.at);
+const stamp=(t,date)=>t?new Date(t).toLocaleString([], {day:'numeric',month:'short',hour:'numeric',minute:'2-digit'}):date;
+function inventory(){
+ return held().map(p=>`<div class="row"><span class="ico" aria-hidden="true">${iconHTML(p.icon||'💰')}</span><div class="grow"><b>${esc(p.name)}</b><div class="dim">Bought ${stamp(p.at,p.date)} for ${p.price} gold</div></div>${btn('use',p.id,'Use','primary')}${btn('return',p.id,'Return')}</div>`).join('')||'<p>Your inventory is empty. Things you buy wait here until you use them.</p>';
+}
+function history(){
+ const ev=[];
+ data.purchases.forEach(p=>{const price=p.returned?p.paid:p.price,t=p.at||new Date(p.date+'T00:00').getTime();
+  ev.push([t,p,'Bought for '+price+' gold',stamp(p.at,p.date)]);
+  if(p.used)ev.push([p.used,p,'Used',stamp(p.used)]);
+  if(p.returned)ev.push([p.returned,p,'Returned, '+price+' gold refunded',stamp(p.returned)])});
+ return ev.sort((a,b)=>b[0]-a[0]).slice(0,50).map(([,p,what,w])=>`<div class="row"><span class="ico" aria-hidden="true">${iconHTML(p.icon||'💰')}</span><div class="grow"><b>${esc(p.name)}</b><div class="dim">${what}, ${w}</div></div></div>`).join('')||'<p>Nothing here yet.</p>';
+}
+function changeItem(id,fn,msg){
+ const i=data.purchases.findIndex(p=>p.id===id),old=data.purchases[i];
+ if(!old||old.used||old.returned)return render();
+ data.purchases[i]=fn(old);commit();
+ toast(msg,()=>{const j=data.purchases.findIndex(p=>p.id===id);if(j>=0){data.purchases[j]=old;commit()}});
+}
+
 /* SCREENS */
 let tab='Today',armed='';
 const btn=(act,id,text,cls='')=>`<button class="${cls}" data-act="${act}" data-id="${id}">${text}</button>`;
@@ -222,8 +245,11 @@ function render(){
  }else if(tab==='All tasks'){
   h+=add+(data.tasks.map(t=>taskRow(t,false)).join('')||'<p>No tasks yet.</p>');
  }else if(tab==='Shop'){
-  h+='<h2>Reward shop</h2><p>'+btn('newr','','Add reward','primary')+'</p>'+(data.rewards.map(rewardRow).join('')||'<p>Add your first reward, such as a movie night.</p>');
-  if(data.purchases.length)h+='<h2>Bought</h2>'+[...data.purchases].sort((a,b)=>(b.at||0)-(a.at||0)||(a.date<b.date?1:-1)).slice(0,5).map(p=>`<div class="dim">${p.date}: ${esc(p.name)} (${p.price} gold)</div>`).join('');
+  const n=held().length;
+  h+='<p class="days">'+['Shop','Inventory','History'].map(v=>btn('shopview',v,v+(v==='Inventory'&&n?' ('+n+')':''),v===shopView?'primary':'')).join('')+'</p>';
+  if(shopView==='Inventory')h+='<h2>Inventory</h2>'+inventory();
+  else if(shopView==='History')h+='<h2>Purchase history</h2>'+history();
+  else h+='<h2>Reward shop</h2><p>'+btn('newr','','Add reward','primary')+'</p>'+(data.rewards.map(rewardRow).join('')||'<p>Add your first reward, such as a movie night.</p>');
  }else if(tab==='Stats'){
   h+='<h2>Manage stats</h2><p>'+btn('newstat','','Add stat','primary')+'</p>'+allStats().map(x=>`<div class="row"><span class="ico" aria-hidden="true">${iconHTML(x.icon)}</span><div class="grow"><b>${esc(x.name)}</b>${x.hidden?'<div class="dim">Hidden</div>':''}</div>${btn('editstat',esc(x.id),'Edit')}${btn('hidestat',esc(x.id),x.hidden?'Restore':'Hide')}</div>`).join('');
  }else if(tab==='Sync'){
@@ -356,9 +382,12 @@ document.querySelector('main').onclick=async ev=>{
  if(act==='buy'){
   const r=data.rewards.find(r=>r.id===id);if(!r||level().l<(r.lvl||1)||coolUntil(r)>Date.now())return render();
   const price=priceOf(r);if(goldNow()<price)return render();
-  const p={id:uid(),rewardId:r.id,name:r.name,icon:r.icon||'💰',price,date:today(),at:Date.now()};data.purchases.push(p);commit();
-  toast('Enjoy: '+r.name,()=>{data.purchases=data.purchases.filter(x=>x.id!==p.id);commit()});
+  const p={id:uid(),rewardId:r.id,name:r.name,icon:r.icon||'💰',price,date:today(),at:Date.now(),inv:true};data.purchases.push(p);commit();
+  toast(r.name+' added to your inventory',()=>{data.purchases=data.purchases.filter(x=>x.id!==p.id);commit()});
  }
+ if(act==='shopview'){shopView=id;render()}
+ if(act==='use')changeItem(id,p=>({...p,used:Date.now()}),'Enjoy!');
+ if(act==='return')changeItem(id,p=>({...p,paid:p.price,price:0,returned:Date.now()}),'Returned. Your gold is refunded.');
  if(act==='export'){
   const file={filename:'quest-backup-'+today()+'.json',data:JSON.stringify(data,null,1)};
   try{
