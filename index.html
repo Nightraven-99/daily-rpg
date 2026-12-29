@@ -45,6 +45,23 @@ dialog{width:min(460px,94vw);max-height:90%;border:1px solid var(--line);border-
 dialog::backdrop{background:#0007}
 #toast{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom,0px));margin:auto;max-width:600px;background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:10px;display:flex;gap:10px;align-items:center;justify-content:space-between}
 #toast[hidden]{display:none}
+.row{border:1px solid var(--line);border-radius:12px;margin:8px 0;gap:10px 12px;align-items:flex-start}
+.row>button{align-self:center}
+h2{margin:24px 0 8px}button{border-radius:10px;font-size:16px}
+.acts{flex-basis:100%;display:flex;gap:8px;justify-content:flex-end}.acts button{min-width:88px}.acts .primary{flex:1;max-width:220px;margin-right:auto}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.chips span{border:1px solid var(--line);border-radius:20px;padding:1px 9px;font-size:15px}
+.sub{display:flex;gap:6px;margin:14px 0}.sub button{flex:1;min-width:0}
+.debt{background:var(--card);color:#d90000;color:light-dark(#d90000,#ff5c5c);border:1px solid var(--line);border-radius:10px;padding:8px 12px;margin-top:8px;font-weight:700;font-size:17px}
+.debt big{display:block;font-size:24px}
+.debtcard{margin:14px 0}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:5;margin:0;gap:0;flex-wrap:nowrap;background:var(--card);border-top:2px solid var(--line);border-bottom:0;padding:4px 4px calc(4px + env(safe-area-inset-bottom,0px))}
+nav button{flex:1;min-width:0;padding:4px 0;font-size:13px}nav button i{display:block;font-style:normal;font-size:20px}
+nav button[aria-current]{box-shadow:inset 0 3px var(--main)}
+main{padding-bottom:110px}#toast{bottom:calc(84px + env(safe-area-inset-bottom,0px))}
+@media(min-width:700px){main{max-width:760px;padding-bottom:40px}
+nav{position:sticky;top:env(safe-area-inset-top,0px);margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:4px}
+nav button{font-size:16px;min-height:48px}nav button i{display:inline;margin-right:6px;font-size:18px}
+#toast{bottom:calc(16px + env(safe-area-inset-bottom,0px))}}
 </style>
 </head>
 <body>
@@ -247,7 +264,7 @@ function rewardRow(r){
  const price=priceOf(r),until=coolUntil(r),cooling=until>Date.now(),locked=level().l<(r.lvl||1);
  const notes=[r.inc?'+'+r.inc+' per buy, resets '+(r.reset==='weekly'?'Mondays':'daily'):'',locked?'Unlocks at level '+r.lvl:''].filter(Boolean).join('. ');
  return `<div class="row"><span class="ico" aria-hidden="true">${iconHTML(r.icon||'💰')}</span><div class="grow"><b>${esc(r.name)}</b><div class="gold">${price} gold</div>${notes?`<div class="dim">${notes}</div>`:''}${cooling?`<div class="dim">Ready in <span data-until="${until}">${timeLeft(until-Date.now())}</span></div>`:''}</div>
- <button class="primary" data-act="buy" data-id="${r.id}" ${locked||cooling||goldNow()<price?'disabled':''}>Buy</button>${btn('editr',r.id,'Edit')}${btn('delr',r.id,armed===r.id?'Tap again to delete':'Delete')}</div>`;
+ <div class="acts"><button class="primary" data-act="buy" data-id="${r.id}" ${locked||cooling||goldNow()<price?'disabled':''}>${goldNow()<0?'🔒 Locked':'Buy'}</button>${btn('editr',r.id,'Edit')}${btn('delr',r.id,armed===r.id?'Tap again to delete':'Delete')}</div></div>`;
 }
 function openReward(r){
  const n=r||{name:'',price:'',icon:'💰'};
@@ -312,9 +329,9 @@ function taskRow(t,list){
  const failed=list&&!done&&failedToday(t);
  const late=list&&!failed&&t.freq==='once'&&!done&&t.date<today();
  return `<div class="row ${done?'done':''}"><span class="ico" aria-hidden="true">${iconHTML(t.icon)}</span><div class="grow"><b>${esc(t.name)}</b>${t.desc?`<div>${esc(t.desc)}</div>`:''}
- <div class="dim">${when(t)}${late?', overdue':''}, <span class="gold">${t.gold} gold</span>, ${t.xp} XP${t.nopen?', no penalty':`, ${penaltyOf(t,missCount(t))} gold if missed${missCount(t)?' (meter '+meterOf(missCount(t))+'×)':''}`}${st?` <span class="sico">· ${iconHTML(st.icon)} ${esc(st.name)}</span>`:''}</div>${failed?`<div class="dim"><b>Failed</b>${failed.gold&&!failed.charged?', lost '+-failed.gold+' gold':''}</div>`:''}</div>
- ${list?(done?btn('undo',e.id,'Undo'):failed?btn('unfail',t.id,'Undo'):btn('done',t.id,'Complete','primary')+btn('fail',t.id,'Fail'))
- :(done&&t.freq==='once'?btn('undo',e.id,'Undo'):'')+btn('edit',t.id,'Edit')+btn('del',t.id,armed===t.id?'Tap again to delete':'Delete')}</div>`;
+ <div class="dim">${when(t)}${late?', <b>overdue</b>':''}</div><div class="chips"><span class="gold">${t.gold} gold</span><span>${t.xp} XP</span><span>${t.nopen?'No penalty':`${penaltyOf(t,missCount(t))} gold if missed${missCount(t)?' (meter '+meterOf(missCount(t))+'×)':''}`}</span>${st?`<span class="sico">${iconHTML(st.icon)} ${esc(st.name)}</span>`:''}</div>${failed?`<div class="dim"><b>Failed</b>${failed.gold&&!failed.charged?', lost '+-failed.gold+' gold':''}</div>`:''}</div>
+ <div class="acts">${list?(done?btn('undo',e.id,'Undo'):failed?btn('unfail',t.id,'Undo'):btn('done',t.id,'Complete','primary')+btn('fail',t.id,'Fail'))
+ :(done&&t.freq==='once'?btn('undo',e.id,'Undo'):'')+btn('edit',t.id,'Edit')+btn('del',t.id,armed===t.id?'Tap again to delete':'Delete')}</div></div>`;
 }
 function render(){
  const v=level(),g=goldNow();
@@ -323,20 +340,20 @@ function render(){
  $('who').textContent=data.profile.name||'Quest Planner';
  const av=$('avatar');av.textContent=data.profile.pic?'':'🙂';
  if(data.profile.pic){const i=new Image();i.src=data.profile.pic;i.alt='';av.append(i)}$('xpbar').style.width=v.x/v.need*100+'%';
- $('xptext').textContent=`Level ${v.l}: ${v.x} of ${v.need} XP`;$('gold').textContent=g+' gold'+(g<0?' (in debt)':'');
+ $('xptext').textContent=`Level ${v.l}: ${v.x} of ${v.need} XP`;$('gold').textContent=g+' gold';
  const SUB=['Icons','Backup','Sync'],inSet=SUB.includes(tab);
- $('nav').innerHTML=['Today','All tasks','Shop','Stats','Settings'].map(n=>{const set=n==='Settings';return `<button data-act="tab" data-id="${set?(inSet?tab:'Icons'):n}" ${n===tab||set&&inSet?'aria-current="page"':''}>${n}</button>`}).join('');
+ $('nav').innerHTML=['Today','All tasks','Shop','Stats','Settings'].map(n=>{const set=n==='Settings';return `<button data-act="tab" data-id="${set?(inSet?tab:'Icons'):n}" ${n===tab||set&&inSet?'aria-current="page"':''}><i aria-hidden="true">${{Today:'📅','All tasks':'📋',Shop:'🛒',Stats:'📊',Settings:'⚙️'}[n]}</i>${n}</button>`}).join('');
  let h=storageOk?'':'<p>This browser is not saving data. Try another browser or turn off private mode.</p>';
  const add='<p>'+btn('edit','','Add task','primary')+'</p>';
- if(inSet)h+='<p class="days">'+SUB.map(n=>btn('tab',n,n,n===tab?'primary':'')).join('')+'</p>';
+ if(inSet)h+='<p class="sub">'+SUB.map(n=>btn('tab',n,n,n===tab?'primary':'')).join('')+'</p>';
  if(tab==='Today'){
   const day=today();
   const list=data.tasks.filter(t=>{const e=entry(t,day);return !e&&!failedEarlier(t)&&dueOn(t,day)}).sort((a,b)=>!!entry(a,day)-!!entry(b,day));
-  h+='<p class="days">'+['Today','Completed tasks'].map(v=>btn('dayview',v,v,v===dayView?'primary':'')).join('')+'</p>';
+  h+='<p class="sub">'+['Today','Completed tasks'].map(v=>btn('dayview',v,v,v===dayView?'primary':'')).join('')+'</p>';
   if(dayView==='Completed tasks')h+=completedList();
   else{
   const rest=openRest();
-  h+='<p>'+btn('rest','',rest?'Turn off rest mode':'Turn on rest mode')+'</p>'+(rest?'<p>Rest mode is on. No penalties until you turn it off.</p>':'')+(g<0?'<p>You are in debt. Earnings pay it off before you can buy anything.</p>':'');
+  h+='<p>'+btn('rest','',rest?'Turn off rest mode':'Turn on rest mode')+'</p>'+(rest?'<p>Rest mode is on. No penalties until you turn it off.</p>':'');
   h+=add+(list.map(t=>taskRow(t,true)).join('')||(data.tasks.some(t=>{const e=entry(t,day);return e&&e.date===day})?'<p>All done for today. Finished tasks are under Completed tasks.</p>':'<p>Nothing due today. Add a task to start earning gold.</p>'));
   h+=penList();
   }
@@ -344,10 +361,10 @@ function render(){
   h+=add+(data.tasks.map(t=>taskRow(t,false)).join('')||'<p>No tasks yet.</p>');
  }else if(tab==='Shop'){
   const n=held().length;
-  h+='<p class="days">'+['Shop','Inventory','History'].map(v=>btn('shopview',v,v+(v==='Inventory'&&n?' ('+n+')':''),v===shopView?'primary':'')).join('')+'</p>';
+  h+='<p class="sub">'+['Shop','Inventory','History'].map(v=>btn('shopview',v,v+(v==='Inventory'&&n?' ('+n+')':''),v===shopView?'primary':'')).join('')+'</p>';
   if(shopView==='Inventory')h+='<h2>Inventory</h2>'+inventory();
   else if(shopView==='History')h+='<h2>Purchase history</h2>'+history();
-  else h+='<h2>Reward shop</h2><p>'+btn('newr','','Add reward','primary')+'</p>'+(data.rewards.map(rewardRow).join('')||'<p>Add your first reward, such as a movie night.</p>');
+  else h+='<h2>Reward shop</h2>'+(g<0?`<div class="debt debtcard" role="alert"><big>🔒 Buying is locked</big>Pay off your debt first. Earn ${-g} gold to get out of debt.</div>`:'')+'<p>'+btn('newr','','Add reward','primary')+'</p>'+(data.rewards.map(rewardRow).join('')||'<p>Add your first reward, such as a movie night.</p>');
  }else if(tab==='Stats'){
   h+='<h2>Manage stats</h2><p>'+btn('newstat','','Add stat','primary')+'</p>'+allStats().map(x=>`<div class="row"><span class="ico" aria-hidden="true">${iconHTML(x.icon)}</span><div class="grow"><b>${esc(x.name)}</b>${x.hidden?'<div class="dim">Hidden</div>':''}</div>${btn('editstat',esc(x.id),'Edit')}${btn('hidestat',esc(x.id),x.hidden?'Restore':'Hide')}</div>`).join('');
  }else if(tab==='Sync'){
