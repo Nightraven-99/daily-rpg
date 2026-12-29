@@ -147,6 +147,46 @@ function undo(eid){
  data.log=data.log.filter(x=>x!==e);commit();
 }
 
+/* SHOP: missing settings mean "off", so older rewards keep working unchanged */
+function periodStart(reset){const d=new Date();d.setHours(0,0,0,0);if(reset==='weekly')d.setDate(d.getDate()-(d.getDay()+6)%7);return iso(d)}
+const boughtOf=r=>data.purchases.filter(p=>p.rewardId===r.id);
+const priceOf=r=>r.price+(r.inc||0)*(r.inc?boughtOf(r).filter(p=>p.date>=periodStart(r.reset)).length:0);
+const coolUntil=r=>r.cool?Math.max(0,...boughtOf(r).map(p=>(p.at||0)+r.cool*60000)):0;
+function timeLeft(ms){const s=Math.ceil(ms/1000),d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+'d '+h+'h':h?h+'h '+m+'m':m?m+'m '+s%60+'s':s+'s'}
+function rewardRow(r){
+ const price=priceOf(r),until=coolUntil(r),cooling=until>Date.now(),locked=level().l<(r.lvl||1);
+ const notes=[r.inc?'+'+r.inc+' per buy, resets '+(r.reset==='weekly'?'Mondays':'daily'):'',locked?'Unlocks at level '+r.lvl:''].filter(Boolean).join('. ');
+ return `<div class="row"><span class="ico" aria-hidden="true">${iconHTML(r.icon||'💰')}</span><div class="grow"><b>${esc(r.name)}</b><div class="gold">${price} gold</div>${notes?`<div class="dim">${notes}</div>`:''}${cooling?`<div class="dim">Ready in <span data-until="${until}">${timeLeft(until-Date.now())}</span></div>`:''}</div>
+ <button class="primary" data-act="buy" data-id="${r.id}" ${locked||cooling||goldNow()<price?'disabled':''}>Buy</button>${btn('editr',r.id,'Edit')}${btn('delr',r.id,armed===r.id?'Tap again to delete':'Delete')}</div>`;
+}
+function openReward(r){
+ const n=r||{name:'',price:'',icon:'💰'};
+ const units=[[1,'Minutes'],[60,'Hours'],[1440,'Days']];
+ const unit=n.cool?[1440,60,1].find(u=>n.cool%u===0)||1:60;
+ $('dlg').innerHTML=`<h2>${r?'Edit reward':'New reward'}</h2><label>Name<input id="rname" value="${esc(n.name)}"></label>
+ ${pickerHTML(n.icon||'💰')}
+ <label>Gold price<input id="rprice" type="number" min="1" inputmode="numeric" value="${n.price}"></label>
+ <div class="two"><label>Price increase per buy<input id="rinc" type="number" min="0" inputmode="numeric" value="${n.inc||0}"></label><label>Price resets<select id="rreset"><option value="daily">Daily</option><option value="weekly" ${n.reset==='weekly'?'selected':''}>Weekly (Monday)</option></select></label></div>
+ <div class="two"><label>Cooldown<input id="rcool" type="number" min="0" inputmode="numeric" value="${n.cool?n.cool/unit:0}"></label><label>Cooldown unit<select id="runit">${units.map(([v,l])=>`<option value="${v}" ${v===unit?'selected':''}>${l}</option>`).join('')}</select></label></div>
+ <label>Unlocks at level<input id="rlvl" type="number" min="1" inputmode="numeric" value="${n.lvl||1}"></label>
+ <p class="dim">0 means no price increase or cooldown. Level 1 means no lock.</p>
+ <p id="ferr" role="alert"></p><button id="rsave" class="primary">Save reward</button> <button id="fcancel">Cancel</button>`;
+ wireUpload();
+ $('dlg').onclick=ev=>{const b=ev.target.closest('button');if(!b)return;
+  if(b.dataset.ico)pick(b);
+  if(b.id==='fcancel')$('dlg').close();
+  if(b.id==='rsave'){
+   const num=id=>Math.max(0,Math.round(+$(id).value||0));
+   const o={id:r?r.id:uid(),name:$('rname').value.trim(),price:num('rprice'),icon:picked(),inc:num('rinc'),reset:$('rreset').value,cool:num('rcool')*+$('runit').value,lvl:Math.max(1,num('rlvl'))};
+   if(!o.name||!o.price)return $('ferr').textContent='Enter a name and a price above 0.';
+   const i=data.rewards.findIndex(x=>x.id===o.id);if(i<0)data.rewards.push(o);else data.rewards[i]=o;
+   $('dlg').close();commit();
+  }};
+ $('dlg').showModal();
+}
+// Ticks the countdowns; redraws the shop when one finishes
+setInterval(()=>{let done=false;document.querySelectorAll('[data-until]').forEach(el=>{const ms=el.dataset.until-Date.now();if(ms>0)el.textContent=timeLeft(ms);else done=true});if(done)render()},1000);
+
 /* SCREENS */
 let tab='Today',armed='';
 const btn=(act,id,text,cls='')=>`<button class="${cls}" data-act="${act}" data-id="${id}">${text}</button>`;
@@ -182,10 +222,8 @@ function render(){
  }else if(tab==='All tasks'){
   h+=add+(data.tasks.map(t=>taskRow(t,false)).join('')||'<p>No tasks yet.</p>');
  }else if(tab==='Shop'){
-  h+='<h2>Reward shop</h2>'+(data.rewards.map(r=>`<div class="row"><div class="grow"><b>${esc(r.name)}</b><div class="gold">${r.price} gold</div></div>
-  <button class="primary" data-act="buy" data-id="${r.id}" ${g<r.price?'disabled':''}>Buy</button>${btn('delr',r.id,armed===r.id?'Tap again to delete':'Delete')}</div>`).join('')||'<p>Create your first reward below, such as a movie night.</p>')
-  +'<label>Reward name<input id="rname"></label><label>Gold price<input id="rprice" type="number" min="1" inputmode="numeric"></label><p>'+btn('addr','','Add reward','primary')+'</p>';
-  if(data.purchases.length)h+='<h2>Bought</h2>'+data.purchases.slice(-5).reverse().map(p=>`<div class="dim">${p.date}: ${esc(p.name)} (${p.price} gold)</div>`).join('');
+  h+='<h2>Reward shop</h2><p>'+btn('newr','','Add reward','primary')+'</p>'+(data.rewards.map(rewardRow).join('')||'<p>Add your first reward, such as a movie night.</p>');
+  if(data.purchases.length)h+='<h2>Bought</h2>'+[...data.purchases].sort((a,b)=>(b.at||0)-(a.at||0)||(a.date<b.date?1:-1)).slice(0,5).map(p=>`<div class="dim">${p.date}: ${esc(p.name)} (${p.price} gold)</div>`).join('');
  }else if(tab==='Stats'){
   h+='<h2>Manage stats</h2><p>'+btn('newstat','','Add stat','primary')+'</p>'+allStats().map(x=>`<div class="row"><span class="ico" aria-hidden="true">${iconHTML(x.icon)}</span><div class="grow"><b>${esc(x.name)}</b>${x.hidden?'<div class="dim">Hidden</div>':''}</div>${btn('editstat',esc(x.id),'Edit')}${btn('hidestat',esc(x.id),x.hidden?'Restore':'Hide')}</div>`).join('');
  }else if(tab==='Sync'){
@@ -313,15 +351,13 @@ document.querySelector('main').onclick=async ev=>{
  if(act==='done')complete(id);
  if(act==='undo')undo(id);
  if(act==='edit')openForm(data.tasks.find(t=>t.id===id));
- if(act==='addr'){
-  const name=$('rname').value.trim(),price=Math.round(+$('rprice').value);
-  if(!name||!(price>0))return toast('Enter a name and a price above 0.');
-  data.rewards.push({id:uid(),name,price});commit();
- }
+ if(act==='newr')openReward();
+ if(act==='editr')openReward(data.rewards.find(r=>r.id===id));
  if(act==='buy'){
-  const r=data.rewards.find(r=>r.id===id);if(!r||goldNow()<r.price)return;
-  const p={id:uid(),name:r.name,price:r.price,date:today()};data.purchases.push(p);commit();
-  toast('Enjoy: '+r.name,()=>{data.purchases=data.purchases.filter(x=>x!==p);commit()});
+  const r=data.rewards.find(r=>r.id===id);if(!r||level().l<(r.lvl||1)||coolUntil(r)>Date.now())return render();
+  const price=priceOf(r);if(goldNow()<price)return render();
+  const p={id:uid(),rewardId:r.id,name:r.name,icon:r.icon||'💰',price,date:today(),at:Date.now()};data.purchases.push(p);commit();
+  toast('Enjoy: '+r.name,()=>{data.purchases=data.purchases.filter(x=>x.id!==p.id);commit()});
  }
  if(act==='export'){
   const file={filename:'quest-backup-'+today()+'.json',data:JSON.stringify(data,null,1)};
