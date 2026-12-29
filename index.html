@@ -19,6 +19,7 @@ header{display:flex;gap:14px;align-items:center}
 .me{position:relative;flex:none}#avatar{width:80px;height:80px;padding:0;border-radius:50%;overflow:hidden;font-size:40px;display:grid;place-items:center}#avatar img{width:100%;height:100%;object-fit:cover}
 .crest{position:absolute;right:-6px;bottom:-6px;width:34px;height:38px;background:var(--main);color:var(--on);display:grid;place-items:center;font:800 17px Alegreya,Georgia,serif;clip-path:polygon(0 0,100% 0,100% 65%,50% 100%,0 65%);padding-bottom:4px;pointer-events:none}
 header{background:#8f1620;color:#fff;padding:14px;border-radius:14px}header .dim{color:#fff}header .gold{color:#ffe08a}header .track{background:#0006}header .track i{background:#fff}header .crest{background:#fff;color:#8f1620}header :focus-visible{outline-color:#fff}
+.sico img{width:18px;height:18px;vertical-align:middle}
 .ico{font-size:28px;width:36px;text-align:center}.ico img,.icons img{width:32px;height:32px;vertical-align:middle}.icons button{font-size:24px;min-width:46px;padding:4px}
 .grow{flex:1;min-width:0;overflow-wrap:anywhere}
 .track{height:12px;background:var(--line);border-radius:6px;overflow:hidden;margin:4px 0}
@@ -113,6 +114,10 @@ let data=Store.load();
 const sum=(a,k)=>a.reduce((n,x)=>n+(+x[k]||0),0);
 const goldNow=()=>sum(data.log,'gold')-sum(data.purchases,'price');
 function level(){let l=1,x=sum(data.log,'xp');while(x>=l*100){x-=l*100;l++}return{l,x,need:l*100}}
+const statById=id=>allStats().find(x=>x.id===id);
+// Points come from completions, so Undo takes them back automatically
+function statLevel(id){let l=1,x=sum(data.log.filter(e=>e.stat===id),'xp');while(x>=l*50){x-=l*50;l++}return{l,x,need:l*50}}
+const statBars=()=>allStats().filter(x=>!x.hidden).map(x=>{const v=statLevel(x.id);return `<div class="row"><span class="ico" aria-hidden="true">${iconHTML(x.icon)}</span><div class="grow"><b>${esc(x.name)}</b> <span class="dim">Level ${v.l}</span><div class="track"><i style="width:${v.x/v.need*100}%"></i></div><div class="dim">${v.x} of ${v.need} points</div></div></div>`}).join('');
 function dueOn(t,day){
  if(t.freq==='once')return true&&t.date<=day;
  if(day<t.date)return false;
@@ -128,9 +133,10 @@ function commit(){Store.save(data);render();schedule()}
 function complete(id){
  const t=data.tasks.find(t=>t.id===id);if(!t||entry(t,today()))return;
  const before=level().l,e={id:id+':'+today(),taskId:id,date:today(),gold:t.gold,xp:t.xp};
+ const st=statById(t.stat),sb4=st&&statLevel(st.id).l;if(st)e.stat=st.id;
  data.log.push(e);commit();
  const l=level().l;
- toast((l>before?'Level up! You are now level '+l+'. ':'')+'+'+t.gold+' gold, +'+t.xp+' XP',()=>undo(e.id));
+ toast((l>before?'Level up! You are now level '+l+'. ':'')+'+'+t.gold+' gold, +'+t.xp+' XP'+(st?' and '+st.name+(statLevel(st.id).l>sb4?' is now level '+statLevel(st.id).l:' points'):''),()=>undo(e.id));
 }
 function undo(eid){
  const e=data.log.find(e=>e.id===eid);if(!e)return;
@@ -146,9 +152,10 @@ function when(t){
 }
 function taskRow(t,list){
  const e=entry(t,today()),done=!!e;
+ const st=statById(t.stat);
  const late=list&&t.freq==='once'&&!done&&t.date<today();
  return `<div class="row ${done?'done':''}"><span class="ico" aria-hidden="true">${iconHTML(t.icon)}</span><div class="grow"><b>${esc(t.name)}</b>${t.desc?`<div>${esc(t.desc)}</div>`:''}
- <div class="dim">${when(t)}${late?', overdue':''}, <span class="gold">${t.gold} gold</span>, ${t.xp} XP</div></div>
+ <div class="dim">${when(t)}${late?', overdue':''}, <span class="gold">${t.gold} gold</span>, ${t.xp} XP${st?` <span class="sico">· ${iconHTML(st.icon)} ${esc(st.name)}</span>`:''}</div></div>
  ${list?(done?btn('undo',e.id,'Undo'):btn('done',t.id,'Complete','primary'))
  :(done&&t.freq==='once'?btn('undo',e.id,'Undo'):'')+btn('edit',t.id,'Edit')+btn('del',t.id,armed===t.id?'Tap again to delete':'Delete')}</div>`;
 }
@@ -227,6 +234,7 @@ function openForm(t){
  <div class="days" id="fdays">${DAYS.map((d,i)=>`<button type="button" data-day="${i}" aria-pressed="${n.days.includes(i)}">${d}</button>`).join('')}</div>
  <label><span id="fdl"></span><input id="fdate" type="date" value="${n.date}"></label>
  <label>Reward preset</label><div class="days">${Object.keys(PRESETS).map(p=>`<button type="button" data-pre="${p}">${p}</button>`).join('')}</div>
+ <label>Stat<select id="fstat"><option value="">None</option>${allStats().filter(x=>!x.hidden||x.id===n.stat).map(x=>`<option value="${esc(x.id)}" ${x.id===n.stat?'selected':''}>${x.icon.startsWith('img:')?'':esc(x.icon)+' '}${esc(x.name)}${x.hidden?' (hidden)':''}</option>`).join('')}</select></label>
  <div class="two"><label>Gold<input id="fgold" type="number" min="0" value="${n.gold}"></label><label>XP<input id="fxp" type="number" min="0" value="${n.xp}"></label></div>
  <p id="ferr" role="alert"></p><button id="fsave" class="primary">Save task</button> <button id="fcancel">Cancel</button>`;
  const sync=()=>{const f=$('ffreq').value;$('fdays').hidden=f!=='weekdays';$('fdays').style.display=f==='weekdays'?'':'none';$('fdl').textContent=f==='once'?'Due date':'Start date'};
@@ -239,7 +247,7 @@ function openForm(t){
   if(b.id==='fsave'){
    const num=id=>Math.max(0,Math.round(+$(id).value||0));
    const o={id:t?t.id:uid(),name:$('fname').value.trim(),icon:picked(),desc:$('fdesc').value.trim(),freq:$('ffreq').value,date:$('fdate').value||today(),
-    days:[...$('fdays').querySelectorAll('[aria-pressed="true"]')].map(x=>+x.dataset.day),gold:num('fgold'),xp:num('fxp'),updated:Date.now()};
+    days:[...$('fdays').querySelectorAll('[aria-pressed="true"]')].map(x=>+x.dataset.day),gold:num('fgold'),xp:num('fxp'),stat:$('fstat').value,updated:Date.now()};
    if(!o.name)return $('ferr').textContent='Give the task a name.';
    if(o.freq==='weekdays'&&!o.days.length)return $('ferr').textContent='Pick at least one weekday.';
    if(t)data.tasks[data.tasks.findIndex(x=>x.id===t.id)]=o;else data.tasks.push(o);
@@ -252,7 +260,7 @@ function openProfile(){
  let pic=data.profile.pic;
  $('dlg').innerHTML=`<h2>Your profile</h2><label>Your name<input id="pname" maxlength="30" value="${esc(data.profile.name)}"></label>
  <label>Picture<input id="pfile" type="file" accept="image/*"></label><p id="pmsg" role="status">${pic?'You have a picture saved.':''}</p>
- <button id="psave" class="primary">Save profile</button> <button id="premove">Remove picture</button> <button id="pcancel">Cancel</button>`;
+ <button id="psave" class="primary">Save profile</button> <button id="premove">Remove picture</button> <button id="pcancel">Cancel</button><h2>Stats</h2>${statBars()}`;
  $('pfile').onchange=()=>{
   const f=$('pfile').files[0];if(!f)return;
   const fail=()=>{$('pmsg').textContent='That picture could not be opened. Try a JPG or PNG.'};
