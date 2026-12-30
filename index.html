@@ -67,7 +67,7 @@ nav button{font-size:16px;min-height:48px}nav button i{display:inline;margin-rig
 <body>
 <main>
 <header><div class="me"><button id="avatar" data-act="profile" data-id="" aria-label="Edit profile"></button><div class="crest" id="lvl" aria-label="Level">1</div></div>
-<div class="grow"><h1 id="who">Quest Planner</h1><div class="track"><i id="xpbar"></i></div><div class="dim" id="xptext"></div><div class="gold" id="gold"></div></div><div id="hstats"></div></header>
+<div class="grow"><h1 id="who">Quest Planner</h1><div class="track"><i id="xpbar"></i></div><div class="dim" id="xptext"></div><div class="gold" id="gold"></div><div id="flame"></div></div><div id="hstats"></div></header>
 <nav id="nav"></nav>
 <div id="view"></div>
 </main>
@@ -175,6 +175,7 @@ function streak(t,last,onMiss){
 const missCount=t=>entry(t,today())?0:streak(t,addDays(today(),-1));
 function penalize(){
  let changed=false,lost=0;
+ if(!setting('sstart')){data.settings.push({id:'sstart',date:today()});changed=true}
  if(!setting('pstart')){data.settings.push({id:'pstart',date:today()});changed=true}
  // Drop a penalty if the completion or a rest day arrived later from another device
  const keep=data.log.filter(e=>{if(e.type!=='pen')return true;const t=data.tasks.find(t=>t.id===e.tid);return !(!e.failedOn&&resting(e.date)||t&&doneFor(t,e.date))});
@@ -226,10 +227,10 @@ function pastList(){
 function tick(key){
  const [id,day]=key.split('|'),t=data.tasks.find(t=>t.id===id);
  if(!t||entry(t,day)||day<addDays(today(),-7))return render();
- const pen=data.log.find(e=>e.id==='pen:'+id+':'+day),e={id:id+':'+day,taskId:id,date:day,gold:t.gold,xp:t.xp};
+ const pen=data.log.find(e=>e.id==='pen:'+id+':'+day),e={id:id+':'+day,taskId:id,date:day,gold:withBonus(t.gold,dayStreak(addDays(day,-1))),xp:t.xp};
  if(statById(t.stat))e.stat=t.stat;
  data.log=data.log.filter(x=>x!==pen);data.log.push(e);commit();
- toast('+'+t.gold+' gold, +'+t.xp+' XP'+(pen&&pen.gold?', and '+-pen.gold+' gold penalty refunded':''),()=>{data.log=data.log.filter(x=>x.id!==e.id);if(pen)data.log.push(pen);commit()});
+ toast('+'+e.gold+' gold, +'+t.xp+' XP'+(pen&&pen.gold?', and '+-pen.gold+' gold penalty refunded':''),()=>{data.log=data.log.filter(x=>x.id!==e.id);if(pen)data.log.push(pen);commit()});
 }
 function toggleRest(){
  const r=openRest();
@@ -239,14 +240,28 @@ function toggleRest(){
 }
 const penList=()=>{const a=data.log.filter(e=>e.type==='pen'&&e.gold).sort((a,b)=>a.date<b.date?1:-1).slice(0,5);
  return a.length?'<h2>Recent penalties</h2>'+a.map(e=>`<div class="dim">${e.date}: missed ${esc(e.name)} (${-e.gold} gold)</div>`).join(''):''};
+/* STREAK: worked out from the history, so ticking a forgotten task or Undo corrects it by itself */
+function dayStreak(upto=today()){
+ const start=setting('sstart');let n=0;if(!start)return 0;
+ for(let day=start.date;day<=upto;day=addDays(day,1)){
+  if(resting(day))continue;
+  const due=data.tasks.filter(t=>(t.freq==='once'?day===t.date:dueOn(t,day))&&(day>=sinceOf(t)||doneFor(t,day)));
+  const open=due.some(t=>!doneFor(t,day));
+  if(data.log.some(e=>e.type==='pen'&&(e.date===day||e.failedOn===day))||(open&&day<today())){n=0;continue}
+  if(!open&&(due.length||data.log.some(e=>e.type!=='pen'&&e.date===day)))n++;
+ }
+ return n;
+}
+const bonusRate=n=>n>=30?.5:n>=7?.25:n>=3?.1:0;
+const withBonus=(gold,n)=>gold+Math.round(gold*bonusRate(n));
 function commit(){Store.save(data);render();schedule()}
 function complete(id){
  const t=data.tasks.find(t=>t.id===id);if(!t||entry(t,today()))return;
- const before=level().l,e={id:id+':'+today(),taskId:id,date:today(),gold:t.gold,xp:t.xp};
+ const before=level().l,e={id:id+':'+today(),taskId:id,date:today(),gold:withBonus(t.gold,dayStreak()),xp:t.xp};
  const st=statById(t.stat),sb4=st&&statLevel(st.id).l;if(st)e.stat=st.id;
  data.log.push(e);commit();
  const l=level().l;
- toast((l>before?'Level up! You are now level '+l+'. ':'')+'+'+t.gold+' gold, +'+t.xp+' XP'+(st?' and '+st.name+(statLevel(st.id).l>sb4?' is now level '+statLevel(st.id).l:' points'):''),()=>undo(e.id));
+ toast((l>before?'Level up! You are now level '+l+'. ':'')+'+'+e.gold+' gold'+(e.gold>t.gold?' (streak bonus)':'')+', +'+t.xp+' XP'+(st?' and '+st.name+(statLevel(st.id).l>sb4?' is now level '+statLevel(st.id).l:' points'):''),()=>undo(e.id));
 }
 function undo(eid){
  const e=data.log.find(e=>e.id===eid);if(!e)return;
@@ -341,6 +356,7 @@ function render(){
  const av=$('avatar');av.textContent=data.profile.pic?'':'🙂';
  if(data.profile.pic){const i=new Image();i.src=data.profile.pic;i.alt='';av.append(i)}$('xpbar').style.width=v.x/v.need*100+'%';
  $('xptext').textContent=`Level ${v.l}: ${v.x} of ${v.need} XP`;$('gold').textContent=g+' gold';
+ const sn=dayStreak(),br=bonusRate(sn);$('flame').textContent='🔥 '+sn+(sn===1?' day':' days')+(br?', +'+br*100+'% gold':'');
  const SUB=['Icons','Backup','Sync'],inSet=SUB.includes(tab);
  $('nav').innerHTML=['Today','All tasks','Shop','Stats','Settings'].map(n=>{const set=n==='Settings';return `<button data-act="tab" data-id="${set?(inSet?tab:'Icons'):n}" ${n===tab||set&&inSet?'aria-current="page"':''}><i aria-hidden="true">${{Today:'📅','All tasks':'📋',Shop:'🛒',Stats:'📊',Settings:'⚙️'}[n]}</i>${n}</button>`}).join('');
  let h=storageOk?'':'<p>This browser is not saving data. Try another browser or turn off private mode.</p>';
@@ -373,7 +389,7 @@ function render(){
   h+='<h2>Add an icon pack</h2><label>Pack name<input id="pkname"></label><label>Choose pictures (you can select many)<input type="file" id="ipick" accept="image/*" multiple></label>'
   +data.packs.map(k=>`<h2>${esc(k.name)}</h2><div class="icons">${k.icons.map(i=>`<img src="${esc(i.src)}" alt="">`).join(' ')}</div><p>${btn('delp',esc(k.id),armed===k.id?'Tap again to delete':'Delete pack')}</p>`).join('');
  }else{
-  h+='<h2>Save a backup</h2><p>This keeps a copy of your profile, tasks, stats, icon packs, gold, XP and rewards.</p>'+btn('export','','Export backup','primary')
+  h+='<h2>Save a backup</h2><p>This keeps a copy of your profile, tasks, stats, icon packs, gold, XP, streak and rewards.</p>'+btn('export','','Export backup','primary')
   +'<h2>Restore a backup</h2><p>This replaces everything on this device, and on your other devices if you are signed in.</p><input type="file" id="file" accept=".json,application/json">';
  }
  $('view').innerHTML=h;
