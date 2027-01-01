@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Quest Planner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#3a3a3d">
+<style>#net{position:fixed;top:calc(6px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:20;background:#3a3a3d;color:#fff;border:1px solid #888;border-radius:99px;padding:3px 12px;font-size:13px;white-space:nowrap;pointer-events:none}#net[hidden]{display:none}</style>
 <meta name="claude:search" content="A personal RPG-style task planner. Set a name and profile picture, add one-time or repeating tasks with emoji or uploaded icons, complete them to earn gold and XP, level up, and spend gold in a reward shop. Includes backup export and import.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@800&family=Alegreya+Sans:wght@400;700&display=swap">
 <style>
@@ -73,7 +77,8 @@ nav button{font-size:16px;min-height:48px}nav button i{display:inline;margin-rig
 </main>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status" hidden></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.57.4/dist/umd/supabase.js" crossorigin="anonymous"></script>
+<div id="net" role="status" hidden></div>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -229,6 +234,7 @@ function tick(key){
  if(!t||entry(t,day)||day<addDays(today(),-7))return render();
  const pen=data.log.find(e=>e.id==='pen:'+id+':'+day),e={id:id+':'+day,taskId:id,date:day,gold:withBonus(t.gold,dayStreak(addDays(day,-1))),xp:t.xp};
  if(statById(t.stat))e.stat=t.stat;
+ if(t.freq==='once')e.once=1;if(offline())e.off=t.gold;
  data.log=data.log.filter(x=>x!==pen);data.log.push(e);commit();
  toast('+'+e.gold+' gold, +'+t.xp+' XP'+(pen&&pen.gold?', and '+-pen.gold+' gold penalty refunded':''),()=>{data.log=data.log.filter(x=>x.id!==e.id);if(pen)data.log.push(pen);commit()});
 }
@@ -254,11 +260,14 @@ function dayStreak(upto=today()){
 }
 const bonusRate=n=>n>=30?.5:n>=7?.25:n>=3?.1:0;
 const withBonus=(gold,n)=>gold+Math.round(gold*bonusRate(n));
-function commit(){Store.save(data);render();schedule()}
+let offSync=false;
+const offline=()=>!navigator.onLine||offSync;
+function commit(){Store.save(data);render();stamp_();schedule()}
 function complete(id){
  const t=data.tasks.find(t=>t.id===id);if(!t||entry(t,today()))return;
  const before=level().l,e={id:id+':'+today(),taskId:id,date:today(),gold:withBonus(t.gold,dayStreak()),xp:t.xp};
  const st=statById(t.stat),sb4=st&&statLevel(st.id).l;if(st)e.stat=st.id;
+ if(t.freq==='once')e.once=1;if(offline())e.off=t.gold;
  data.log.push(e);commit();
  const l=level().l;
  toast((l>before?'Level up! You are now level '+l+'. ':'')+'+'+e.gold+' gold'+(e.gold>t.gold?' (streak bonus)':'')+', +'+t.xp+' XP'+(st?' and '+st.name+(statLevel(st.id).l>sb4?' is now level '+statLevel(st.id).l:' points'):''),()=>undo(e.id));
@@ -548,56 +557,121 @@ $('view').onchange=async ev=>{
 };
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)render()});
 /* SYNC: one database row per task, completion, reward, purchase, icon pack and profile */
+const stable0=v=>v&&typeof v==='object'?Array.isArray(v)?'['+v.map(stable0).join()+']':'{'+Object.keys(v).sort().filter(k=>v[k]!==undefined).map(k=>JSON.stringify(k)+':'+stable0(v[k])).join()+'}':JSON.stringify(v);
+const hash0=s=>{let h=5381;for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))>>>0;return h+':'+s.length};
 const SKEY='quest-planner-sync',KINDS=['tasks','log','rewards','purchases','packs','stats','settings'];
 let cfg={};try{cfg=JSON.parse(localStorage.getItem(SKEY))||{}}catch(e){}
 cfg.url=cfg.url||'https://pgmwqslrbtsgxpsuggeh.supabase.co';cfg.key=cfg.key||'sb_publishable_MGmLeQTCquiuBJiQHBcCzw_cokvM-St';
-cfg.shadow=cfg.shadow||{};
+cfg.t=cfg.t||{};
+if(!cfg.base){cfg.base={};const all={...(data.profile.name||data.profile.pic?{'profile|me':data.profile}:{})};
+ KINDS.forEach(k=>data[k].forEach(x=>all[k+'|'+x.id]=x));
+ const old=cfg.shadow||{},h=v=>{const t=JSON.stringify(v);let n=5381;for(let i=0;i<t.length;i++)n=(n*33^t.charCodeAt(i))>>>0;return n+':'+t.length};
+ Object.entries(all).forEach(([k,v])=>{if(old[k]===h(v))cfg.base[k]=Object.fromEntries(Object.entries(v).map(([f,x])=>[f,hash0(stable0(x))]))})}
+delete cfg.shadow;
 const saveCfg=()=>{try{localStorage.setItem(SKEY,JSON.stringify(cfg))}catch(e){}};
 let sb=null,user=null,busy=false,again=false,syncTimer,syncMsg='Not synced yet.';
+/* MERGE: compares this device, the cloud, and what both looked like at the last sync (base) */
+const stable=v=>v&&typeof v==='object'?Array.isArray(v)?'['+v.map(stable).join()+']':'{'+Object.keys(v).sort().filter(k=>v[k]!==undefined).map(k=>JSON.stringify(k)+':'+stable(v[k])).join()+'}':JSON.stringify(v);
 const hash=s=>{let h=5381;for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))>>>0;return h+':'+s.length};
+const fh=o=>Object.fromEntries(Object.keys(o).filter(k=>o[k]!==undefined).map(k=>[k,hash(stable(o[k]))]));
+const eq=(a,b)=>stable(a)===stable(b);
+// L = this device, B = field fingerprints at last sync, R = cloud row, at = when changed here
+function mergeItem(key,L,B,R,at){
+ const C=R&&!R.deleted?R.data:undefined;
+ const mine=L?!B||!eq(fh(L),B):!!B, theirs=R?(R.deleted?!!B:!B||!eq(fh(C),B)):false;
+ if(!mine)return R?C:L;
+ if(!theirs)return L;
+ if(!L||!C)return L||C; // edited on one, deleted on the other: keep it
+ if(key==='settings|pstart'||key==='settings|sstart')return L.date<C.date?L:C;
+ if(key.startsWith('purchases|')&&(L.used||C.used)&&(L.returned||C.returned))return L.used?L:C; // used wins
+ const newer=at>Date.parse(R.updated_at),l=fh(L),c=fh(C),o={};
+ for(const f of new Set([...Object.keys(L),...Object.keys(C)])){
+  const pickMine=l[f]===c[f]?true:B&&l[f]===B[f]?false:B&&c[f]===B[f]?true:newer;
+  const v=(pickMine?L:C)[f];if(v!==undefined)o[f]=v;
+ }
+ return o;
+}
 function items(d){
  const m={};if(d.profile.name||d.profile.pic)m['profile|me']=d.profile;
  KINDS.forEach(k=>d[k].forEach(x=>m[k+'|'+x.id]=x));return m;
 }
-const hashes=d=>Object.fromEntries(Object.entries(items(d)).map(([k,v])=>[k,hash(JSON.stringify(v))]));
-const same=(a,b)=>Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>a[k]===b[k]);
+const snapshot=d=>hash(stable(items(d)));
+function pendingKeys(){
+ const m=items(data);
+ return [...new Set([...Object.keys(m),...Object.keys(cfg.base)])].filter(k=>!m[k]||!cfg.base[k]||!eq(fh(m[k]),cfg.base[k]));
+}
+// Remember when each unsynced change was made, so the newest one wins
+function stamp_(){
+ const m=items(data),t={};
+ pendingKeys().forEach(k=>{if(!m[k])return;const h=hash(stable(m[k])),old=cfg.t[k];t[k]=old&&old[0]===h?old:[h,Date.now()]});
+ cfg.t=t;saveCfg();badge();
+}
+function badge(){
+ const el=$('net');if(!el)return;
+ const wait=cfg.owner&&pendingKeys().length;
+ el.textContent=!navigator.onLine?(wait?'Offline · changes waiting to sync':'Offline'):wait?'Changes waiting to sync':'';
+ el.hidden=!el.textContent;
+}
+// After merging: a one-time task counts once, and offline streak bonuses are rechecked
+function tidy(){
+ let changed=false;
+ data.tasks.filter(t=>t.freq==='once').forEach(t=>{
+  const all=data.log.filter(e=>e.taskId===t.id).sort((a,b)=>a.date<b.date?-1:1),first=all[0];
+  const extra=all.slice(1).filter(e=>e.once||first.once);
+  if(extra.length){data.log=data.log.filter(e=>!extra.includes(e));changed=true}
+ });
+ data.log.filter(e=>e.off!==undefined&&e.date>=addDays(today(),-7)).sort((a,b)=>a.date<b.date?-1:1).forEach(e=>{
+  const g=withBonus(e.off,dayStreak(addDays(e.date,-1)));
+  if(g!==e.gold){data.log[data.log.indexOf(e)]={...e,gold:g};changed=true}
+ });
+ if(changed)commit();
+}
 function schedule(){clearTimeout(syncTimer);syncTimer=setTimeout(sync,800)}
 function say(m){syncMsg=m;const el=$('syncmsg');if(el)el.textContent=m}
+async function pull(){
+ const all=[];
+ for(let from=0;;from+=500){
+  const {data:page,error}=await sb.from('items').select('kind,id,data,deleted,updated_at').order('kind').order('id').range(from,from+499);
+  if(error)throw error;
+  all.push(...page);if(page.length<500)return all;
+ }
+}
 async function sync(){
- if(!user)return;
+ if(!user||!storageOk||!navigator.onLine)return badge();
  if(busy){again=true;return}
  busy=true;say('Syncing...');
  try{
-  const now=items(data),snap=hashes(data),rows=[];
-  for(const key of new Set([...Object.keys(snap),...Object.keys(cfg.shadow)])){
-   if(snap[key]===cfg.shadow[key])continue;
-   const cut=key.indexOf('|');
-   rows.push({user_id:user.id,kind:key.slice(0,cut),id:key.slice(cut+1),data:now[key]||{},deleted:!now[key],updated_at:new Date().toISOString()});
+  const rows=Object.fromEntries((await pull()).map(r=>[r.kind+'|'+r.id,r]));
+  const before=snapshot(data),mine=items(data),merged={};let clash=false;
+  for(const key of new Set([...Object.keys(mine),...Object.keys(rows),...Object.keys(cfg.base)])){
+   const L=mine[key],R=rows[key],at=cfg.t[key]?cfg.t[key][1]:Date.now();
+   const v=mergeItem(key,L,cfg.base[key],R,at);
+   if(v)merged[key]=v;
+   const cloud=R&&!R.deleted?R.data:undefined;
+   if(v?cloud&&eq(v,cloud):!cloud)continue;
+   const cut=key.indexOf('|'),kind=key.slice(0,cut),id=key.slice(cut+1);
+   const row={data:v||{},deleted:!v,updated_at:new Date(Math.max(at,R?Date.parse(R.updated_at)+1:0)).toISOString()};
+   // Only overwrite a row that has not changed since we read it
+   const {data:done,error}=await (R?sb.from('items').update(row).eq('kind',kind).eq('id',id).eq('updated_at',R.updated_at):sb.from('items').insert({user_id:user.id,kind,id,...row})).select('id');
+   if(error&&error.code!=='23505')throw error;
+   if(error||!done.length){clash=true;continue}
+   if(L)cfg.base[key]=fh(L);else delete cfg.base[key];
+   saveCfg();
   }
-  for(let i=0;i<rows.length;i+=100){
-   const {error}=await sb.from('items').upsert(rows.slice(i,i+100),{onConflict:'user_id,kind,id'});
-   if(error)throw error;
-  }
-  cfg.shadow=snap;saveCfg();
-  const all=[];
-  for(let from=0;;from+=500){
-   const {data:page,error}=await sb.from('items').select('kind,id,data,deleted').order('kind').order('id').range(from,from+499);
-   if(error)throw error;
-   all.push(...page);if(page.length<500)break;
-  }
-  if(!same(hashes(data),snap))again=true;
+  if(clash||snapshot(data)!==before)again=true;
   else{
    const d=blank();
-   all.filter(r=>!r.deleted).forEach(r=>{if(r.kind==='profile')d.profile=r.data;else if(d[r.kind])d[r.kind].push(r.data)});
+   for(const [key,v] of Object.entries(merged)){const kind=key.split('|')[0];if(kind==='profile')d.profile=v;else if(d[kind])d[kind].push(v)}
    KINDS.forEach(k=>d[k].sort((a,b)=>a.id<b.id?-1:1));
-   const next=fix(d),h=hashes(next),changed=!same(h,snap);
-   data=next;cfg.shadow=h;saveCfg();Store.save(data);
+   const next=fix(d),changed=snapshot(next)!==before;
+   cfg.base=Object.fromEntries(Object.entries(items(next)).map(([k,v])=>[k,fh(v)]));cfg.t={};
+   data=next;saveCfg();Store.save(data);
    if(changed)render();
+   tidy();penalize();
   }
-  say('Last synced at '+new Date().toLocaleTimeString()+'.');
-  if(!again)penalize();
- }catch(e){say('Not synced: '+e.message)}
- busy=false;
+  offSync=false;say('Last synced at '+new Date().toLocaleTimeString()+'.');
+ }catch(e){offSync=true;say('Not synced: '+e.message)}
+ busy=false;badge();
  if(again){again=false;schedule()}
 }
 function connect(){
@@ -607,7 +681,7 @@ function connect(){
  sb.auth.onAuthStateChange((event,session)=>{
   const u=session?session.user:null,changed=(u&&u.id)!==(user&&user.id);
   user=u;if(!changed)return;
-  if(u&&cfg.owner!==u.id){cfg.owner=u.id;cfg.shadow={};saveCfg()}
+  if(u&&cfg.owner!==u.id){cfg.owner=u.id;cfg.base={};cfg.t={};saveCfg()}
   render();if(u)setTimeout(sync,0);
  });
 }
@@ -634,10 +708,13 @@ async function syncAction(act){
  if(act==='syncnow')sync();
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
-window.addEventListener('online',sync);
+window.addEventListener('online',()=>{badge();sync()});
+window.addEventListener('offline',badge);
 setInterval(()=>{if(!document.hidden)sync()},60000);
 connect();
-render();
+render();badge();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
 const localPenalize=()=>{if(!cfg.owner&&!document.hidden)penalize()};
 localPenalize();setInterval(localPenalize,60000);document.addEventListener('visibilitychange',localPenalize);
 </script>
